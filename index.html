@@ -631,6 +631,7 @@ dialog .toast{position:sticky;margin:8px auto;bottom:10px;transform:none}
     <div class="brand line"><span class="mark"><svg class="ico icon-box" aria-hidden="true"><use href="#i-box"/></svg></span><div><small>JERGUN CRAFT</small>จัดออเดอร์สต็อก</div></div>
     <div class="spacer"></div>
     <button id="finderOpen" class="secondary" aria-label="ค้นหาทุกร้าน" title="ค้นหาทุกร้าน (Ctrl + K)" hidden><svg class="ico icon-search" aria-hidden="true"><use href="#i-search"/></svg><span>ค้นหาทุกร้าน</span><kbd>Ctrl K</kbd></button>
+    <button class="plain" id="teamOpen" hidden aria-label="จัดการผู้ใช้"><svg class="ico icon-shield" aria-hidden="true"><use href="#i-shield"/></svg><span class="wide">จัดการผู้ใช้</span></button>
     <button class="plain" id="help" aria-label="วิธีใช้งาน" title="วิธีใช้งาน"><svg class="ico icon-help" aria-hidden="true"><use href="#i-help"/></svg><span class="wide">วิธีใช้งาน</span></button>
     <button class="plain iconbtn" id="theme" aria-label="สลับโหมดสว่างและมืด" title="สลับโหมดสว่างและมืด"><svg class="ico icon-moon" aria-hidden="true"><use href="#i-moon"/></svg><svg class="ico icon-sun" aria-hidden="true"><use href="#i-sun"/></svg></button>
     <button class="primary" id="openImport" aria-label="เลือกแหล่งข้อมูล" title="เลือกแหล่งข้อมูล" hidden><svg class="ico icon-database" aria-hidden="true"><use href="#i-database"/></svg><span>แหล่งข้อมูล</span></button>
@@ -809,6 +810,11 @@ dialog .toast{position:sticky;margin:8px auto;bottom:10px;transform:none}
   </section>
 </main>
 <dialog class="popup" id="finder" aria-label="ค้นหาทุกร้าน"></dialog>
+<dialog class="popup" id="team" aria-labelledby="teamTitle">
+  <div class="line"><h2 id="teamTitle">ผู้ใช้เว็บสั่งซื้อ</h2><button class="plain" data-close aria-label="ปิด"><svg class="ico icon-close" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <form class="line" id="teamForm"><input type="email" id="teamEmail" placeholder="อีเมล Google" aria-label="อีเมล Google" required style="min-width:0;flex:1"><button class="primary">เพิ่มผู้ใช้</button></form>
+  <div id="teamList"></div><p role="status" id="teamStatus"></p>
+</dialog>
 <dialog id="sheet" aria-label="รายละเอียด"><div id="mount"></div></dialog>
 <dialog class="popup" id="audit" aria-labelledby="auditTitle">
   <div class="line"><h2 id="auditTitle">ตรวจข้อมูลสต็อก</h2><button class="iconbtn plain" data-close aria-label="ปิด"><svg class="ico icon-close" aria-hidden="true"><use href="#i-close"/></svg></button></div>
@@ -1523,11 +1529,52 @@ function createLoyverse({ user, data, status }) {
       else off();
     } catch (error) { failed(s, error); }
   }
+  let db, stopRole, stopList;
+  const team=document.querySelector('#team'), openTeam=document.querySelector('#teamOpen');
+  const list=document.querySelector('#teamList'), note=document.querySelector('#teamStatus');
+  function clearTeam(){
+    stopList?.();stopList=null;list.replaceChildren();note.textContent='';document.querySelector('#teamEmail').value='';
+    if(team.open)team.close();
+    openTeam.hidden=true;
+  }
+  function emailKey(email){
+    return email.trim().toLowerCase().replaceAll('.',',');
+  }
+  function watchRole(account){
+    stopRole?.();clearTeam();
+    if(!account?.email||!account.emailVerified)return;
+    stopRole=dbApi.onValue(dbApi.ref(db,'orderBuilder/developers/'+emailKey(account.email)),s=>{
+      if(auth.currentUser?.uid!==account.uid)return;
+      if(s.val()===true)openTeam.hidden=false;else clearTeam();
+    },clearTeam);
+  }
+  openTeam.onclick=()=>{
+    if(openTeam.hidden)return;
+    team.showModal();const uid=auth.currentUser?.uid;
+    stopList=dbApi.onValue(dbApi.ref(db,'orderBuilder/users'),s=>{
+      if(!team.open||uid!==auth.currentUser?.uid)return;
+      list.replaceChildren();
+      for(const [key,allowed] of Object.entries(s.val()||{}).sort()){
+        if(allowed!==true)continue;
+        const email=key.replaceAll(',','.'),row=document.createElement('div'),name=document.createElement('span'),remove=document.createElement('button');
+        row.className='line';name.textContent=email;name.style.flex='1';remove.textContent='ถอนสิทธิ์';remove.className='link';
+        remove.onclick=async()=>{if(!confirm('ถอนสิทธิ์ของ '+email+' จากเว็บสั่งซื้อหรือไม่'))return;try{await dbApi.remove(dbApi.ref(db,'orderBuilder/users/'+key));note.textContent='ถอนสิทธิ์แล้ว'}catch{note.textContent='ถอนสิทธิ์ไม่สำเร็จ'}};
+        row.append(name,remove);list.append(row);
+      }
+    },()=>{list.replaceChildren();note.textContent='อ่านรายชื่อไม่ได้'});
+  };
+  team.addEventListener('close',()=>{stopList?.();stopList=null;list.replaceChildren();note.textContent='';document.querySelector('#teamEmail').value=''});
+  document.querySelector('#teamForm').onsubmit=async e=>{
+    e.preventDefault();const input=document.querySelector('#teamEmail'),email=input.value.trim();
+    if(/[,#$\[\]\/]/.test(email)){note.textContent='รูปแบบอีเมลไม่รองรับ';return}
+    try{await dbApi.set(dbApi.ref(db,'orderBuilder/users/'+emailKey(email)),true);input.value='';note.textContent='เพิ่มสิทธิ์แล้ว'}catch{note.textContent='เพิ่มสิทธิ์ไม่สำเร็จ'}
+  };
   function authChanged(account) {
     const uid = account?.uid ?? null;
     if (uid !== (auth.currentUser?.uid ?? null) || uid === currentUid) return;
     stop();
     currentUid = uid;
+    watchRole(account);
     newest = -Infinity;
     user(uid);
     connect();
@@ -1543,13 +1590,14 @@ function createLoyverse({ user, data, status }) {
       const app = appModule.initializeApp(config);
       authApi = authModule;
       dbApi = dbModule;
-      const db = dbApi.getDatabase(app);
-      latest = dbApi.ref(db, 'inventory/latest');
+      db = dbApi.getDatabase(app);
+      latest = dbApi.ref(db, 'orderBuilder/latest');
       connection = dbApi.ref(db, '.info/connected');
       auth = authApi.getAuth(app);
       authApi.onAuthStateChanged(auth, authChanged, () => {
         stop();
         currentUid = null;
+        watchRole(null);
         user(null);
         status(paused ? 'paused' : 'error');
       });
